@@ -126,6 +126,14 @@ def classify_organize_main():
     parser.add_argument("--tag-only", action="store_true",
                         help="Tag genres and normalize artist names "
                              "in-place without moving files")
+    parser.add_argument("--skip-genres", action="store_true",
+                        help="Skip tagging files with MusicBrainz genres and language")
+    parser.add_argument("--skip-metadata", action="store_true",
+                        help="Skip filling missing album/year tags from MusicBrainz")
+    parser.add_argument("--skip-move", action="store_true",
+                        help="Skip moving files into genre folders (still tags genres/metadata)")
+    parser.add_argument("-n", "--dry-run", action="store_true",
+                        help="Preview changes without writing tags or moving files")
     args = parser.parse_args()
 
     library = resolve_library_path(args.library)
@@ -134,44 +142,61 @@ def classify_organize_main():
         _tag_only_main(library)
         return
 
-    groups = _artist_groups(audio_files(library))
-    if not groups:
-        print("No artists found")
-        return
+    # Step 1: Tag genres (unless skipped)
+    if not args.skip_genres:
+        print(f"Library: {library}")
+        print(f"Mode: {'dry-run (no changes)' if args.dry_run else 'live tagging'}")
+        print()
+        tag_library_genres(library, dry_run=args.dry_run)
 
-    _, mapping = deduplicate(list(groups))
+    # Step 2: Tag metadata (unless skipped)
+    if not args.skip_metadata:
+        print(f"Library: {library}")
+        print(f"Mode: {'dry-run (no changes)' if args.dry_run else 'live tagging'}")
+        print()
+        tag_library_metadata(library, dry_run=args.dry_run)
 
-    # Fold fuzzy duplicates (e.g. "Greenday" -> "Green Day") together.
-    merged = {}
-    for clean, group in groups.items():
-        canonical = mapping[clean]
-        entry = merged.setdefault(
-            canonical, {"name": groups[canonical]["name"], "files": []})
-        entry["files"].extend(group["files"])
+    # Step 3: Organize/move files (unless skipped)
+    if not args.skip_move:
+        groups = _artist_groups(audio_files(library))
+        if not groups:
+            print("No artists found")
+            return
 
-    for clean, group in merged.items():
-        artist = group["name"]
-        print(f"Processing {artist}")
+        _, mapping = deduplicate(list(groups))
 
-        genres, _, _ = get_artist_genres_and_language(clean)
-        category = classify(genres)
-        dest_dir = library / category
-        dest_dir.mkdir(parents=True, exist_ok=True)
+        # Fold fuzzy duplicates (e.g. "Greenday" -> "Green Day") together.
+        merged = {}
+        for clean, group in groups.items():
+            canonical = mapping[clean]
+            entry = merged.setdefault(
+                canonical, {"name": groups[canonical]["name"], "files": []})
+            entry["files"].extend(group["files"])
 
-        for f in group["files"]:
-            if category == "swing" and f.parent.parent == library / "swing":
-                # already in a BPM folder; leave it there
-                continue
-            target = dest_dir / f.name
-            if f.resolve() == target.resolve():
-                continue
-            if target.exists():
-                print(f"  Skipping {f.name}: {target.name} already exists")
-                continue
-            _set_artist_tag(f, artist)
-            shutil.move(str(f), str(target))
-            _prune_empty_dirs(f.parent, library)
-            print(f"  Moved {f.name} -> {category}/")
+        for clean, group in merged.items():
+            artist = group["name"]
+            print(f"Processing {artist}")
+
+            genres, _, _ = get_artist_genres_and_language(clean)
+            category = classify(genres)
+            dest_dir = library / category
+            dest_dir.mkdir(parents=True, exist_ok=True)
+
+            for f in group["files"]:
+                if category == "swing" and f.parent.parent == library / "swing":
+                    # already in a BPM folder; leave it there
+                    continue
+                target = dest_dir / f.name
+                if f.resolve() == target.resolve():
+                    continue
+                if target.exists():
+                    print(f"  Skipping {f.name}: {target.name} already exists")
+                    continue
+                if not args.dry_run:
+                    _set_artist_tag(f, artist)
+                    shutil.move(str(f), str(target))
+                    _prune_empty_dirs(f.parent, library)
+                print(f"  {'Would move' if args.dry_run else 'Moved'} {f.name} -> {category}/")
 
 
 def scan_library_main():

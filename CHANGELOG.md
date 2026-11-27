@@ -1,5 +1,19 @@
 # Changelog
 
+## [2.0.2] - 2026-11-27
+### Changed
+- **Inverted flags for `classify-organize`**: By default, all steps run (tag genres, tag metadata, organize/move). Added `--skip-genres`, `--skip-metadata`, `--skip-move` to disable specific steps. Replaces previous `--tag-genres`/`--tag-metadata` opt-in flags.
+- **Default behavior**: `classify-organize /path` now tags genres + metadata + moves files. Use `--tag-only` for tag-only mode (unchanged).
+
+## [2.0.1] - 2026-11-27
+### Fixed
+- **Artist search improved**: `_mb_search_artist` now fetches up to 10 candidates and picks the best fuzzy match instead of taking the first result. Fixes "Don Davis" being misidentified as "Miles Davis"
+- **Genre classification tie-breaking**: Added priority order so "soundtrack" wins over "electronic" when both score equally (e.g. Don Davis). Priority: soundtrack > classical > swing > rock-n-roll > rock > metal > funk_disco > electronic > hiphop > jazz_soul_rnb > comedy_fun
+- **Unsupported format bug**: Fixed `UnboundLocalError` in `_existing_album_year` for non-MP3/FLAC files
+
+### Added
+- **New flags for `classify-organize`**: `--tag-genres` (tag MusicBrainz genres/language), `--tag-metadata` (fill album/year from MusicBrainz), and `-n/--dry-run` (preview without writing). Can combine with existing `--tag-only`. Merges functionality from `tag-library-genres` and `tag-library-metadata` into the main command.
+
 ## [2.0.0] - 2026-11-15
 ### Added
 - `tag-library-metadata` command: fills missing album and year tags from

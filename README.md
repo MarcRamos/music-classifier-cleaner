@@ -8,8 +8,11 @@ See [CHANGELOG.md](https://github.com/MarcRamos/music-classifier-cleaner/blob/ma
 
 | Command | Purpose |
 |---|---|
-| `classify-organize` | Scan library, classify artists by genre via MusicBrainz, reorganise into genre folders |
+| `classify-organize` | Scan library, classify artists by genre via MusicBrainz, tag genres/metadata, reorganise into genre folders |
 | `classify-organize --tag-only` | Tag genres and normalize artist names in-place without moving folders |
+| `classify-organize --skip-genres` | Skip tagging files with MusicBrainz genres and language |
+| `classify-organize --skip-metadata` | Skip filling missing album/year tags from MusicBrainz |
+| `classify-organize --skip-move` | Skip moving files into genre folders (still tags genres/metadata) |
 | `scan-library` | Scan library for artists with few songs, output a CSV for manual review |
 | `discover-from-library` | Process the review CSV — remove artist folders or explore top tracks via Deezer |
 | `tag-library-genres` | Tag all audio files with top 3 MusicBrainz genres + language tag |
@@ -60,6 +63,8 @@ Files already in the right genre folder are left alone, and files sitting in old
 
 **Last.fm fallback:** If MusicBrainz has no data for an artist, the tool falls back to Last.fm tags. Set the `LASTFM_API_KEY` environment variable to enable this (see [Configuration](#configuration)).
 
+**Default (all steps):** Tag genres, tag metadata, move files.
+
 ```bash
 classify-organize /path/to/music/library
 ```
@@ -68,6 +73,36 @@ classify-organize /path/to/music/library
 
 ```bash
 classify-organize /path/to/music/library --tag-only
+```
+
+**`--skip-genres`:** Skip tagging files with MusicBrainz genres and language.
+
+```bash
+classify-organize /path/to/music/library --skip-genres
+```
+
+**`--skip-metadata`:** Skip filling missing album and year tags from MusicBrainz.
+
+```bash
+classify-organize /path/to/music/library --skip-metadata
+```
+
+**`--skip-move`:** Skip moving files into genre folders (still tags genres/metadata).
+
+```bash
+classify-organize /path/to/music/library --skip-move
+```
+
+**Combined skip:** Only move files (skip tagging).
+
+```bash
+classify-organize /path/to/music/library --skip-genres --skip-metadata
+```
+
+**Dry-run** (preview without writing tags or moving files):
+
+```bash
+classify-organize /path/to/music/library -n
 ```
 
 ---

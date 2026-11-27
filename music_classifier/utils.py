@@ -115,11 +115,24 @@ def _normalize_for_comparison(name):
 def _mb_search_artist(name):
     time.sleep(1)
     url = "https://musicbrainz.org/ws/2/artist/"
-    params = {"query": f"artist:{name}", "fmt": "json", "limit": 1}
+    params = {"query": f"artist:{name}", "fmt": "json", "limit": 10}
     resp = requests.get(url, params=params, headers=MB_HEADERS)
     resp.raise_for_status()
     data = resp.json()
-    return data["artists"][0] if data.get("artists") else None
+    artists = data.get("artists", [])
+    if not artists:
+        return None
+
+    target = _normalize_for_comparison(name)
+    best = None
+    best_score = -1
+    for artist in artists:
+        artist_name = _normalize_for_comparison(artist.get("name", ""))
+        score = fuzz.ratio(target, artist_name)
+        if score > best_score:
+            best_score = score
+            best = artist
+    return best
 
 
 def _mb_artist_tags(mbid):
@@ -351,10 +364,19 @@ def classify(genres):
         score = sum(keyword in genre_text for keyword in keywords)
         scores[bucket] = score
 
-    best = max(scores, key=scores.get)
-    if scores[best] == 0:
+    max_score = max(scores.values())
+    if max_score == 0:
         return "other"
-    return best
+
+    candidates = [bucket for bucket, score in scores.items() if score == max_score]
+
+    priority = ["soundtrack", "classical", "swing", "rock-n-roll", "rock", "metal", "funk_disco",
+                "electronic", "hiphop", "jazz_soul_rnb", "comedy_fun"]
+    for p in priority:
+        if p in candidates:
+            return p
+
+    return candidates[0]
 
 
 def deduplicate(artists, threshold=90):
@@ -585,9 +607,10 @@ def _existing_album_year(file_path):
             date = (audio.get("DATE") or [None])[0]
         except Exception:
             return None, None
+    else:
+        return None, None
 
-    if date:
-        year = str(date)[:4]
+    year = str(date)[:4] if date else None
     return album, year
 
 
