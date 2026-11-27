@@ -39,13 +39,20 @@ The same argument works everywhere, so `music-tapper "C:\Music"` on Windows and 
 |---|---|---|
 | `LASTFM_API_KEY` | No | Last.fm API key — enables Last.fm fallback when MusicBrainz has no data for an artist. Get one at https://www.last.fm/api/account/create |
 
-Set it in your shell profile or pass it inline:
+Set it in your shell profile, pass it inline, or create a `.env` file in the project root:
 
 ```bash
+# Shell profile (permanent)
 export LASTFM_API_KEY=your_key_here
-# or
+
+# Inline (single run)
 LASTFM_API_KEY=your_key_here classify-organize /path
+
+# .env file (auto-loaded via python-dotenv)
+echo "LASTFM_API_KEY=your_key_here" > .env
 ```
+
+The tool automatically loads `.env` files using `python-dotenv`, so you don't need to export the variable manually.
 
 ---
 
@@ -55,13 +62,13 @@ Reads the artist from each audio file's `artist` tag (folder names are ignored) 
 
 1. **Deduplicates** similar names using fuzzy matching (e.g. `"Greenday"` → `"Green Day"`)
 2. **Updates** the `artist` tag to the canonical name
-3. **Queries MusicBrainz** for the artist's genre tags
-4. **Classifies** the tags into one of the predefined genre buckets via keyword matching
+3. **Queries MusicBrainz** for the artist's genre tags — now searches up to 10 candidates and picks the best fuzzy match (fixes cases like "Don Davis" being misidentified as "Miles Davis")
+4. **Classifies** the tags into one of the predefined genre buckets via keyword matching — with priority tie-breaking: soundtrack > classical > swing > rock-n-roll > rock > metal > funk_disco > electronic > hiphop > jazz_soul_rnb > comedy_fun
 5. **Moves** the files into the matching genre folder directly (or `other/` if nothing matched) — no artist subfolders are created
 
 Files already in the right genre folder are left alone, and files sitting in old artist subfolders are moved up into the genre folder. `swing` files go into `swing/` (they are categorised later by BPM), and files already inside a `swing/<bpm>/` folder are not moved.
 
-**Last.fm fallback:** If MusicBrainz has no data for an artist, the tool falls back to Last.fm tags. Set the `LASTFM_API_KEY` environment variable to enable this (see [Configuration](#configuration)).
+**Last.fm fallback:** If MusicBrainz has no data for an artist (or tags are empty), the tool falls back to Last.fm tags. Set the `LASTFM_API_KEY` environment variable to enable this (see [Configuration](#configuration)). The tool auto-loads `.env` files via `python-dotenv`.
 
 **Default (all steps):** Tag genres, tag metadata, move files.
 

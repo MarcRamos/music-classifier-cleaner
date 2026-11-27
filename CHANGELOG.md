@@ -1,5 +1,14 @@
 # Changelog
 
+## [2.0.3] - 2026-11-27
+### Added
+- **Auto-load `.env` files** via `python-dotenv` — Last.fm API key can now be set in a `.env` file in the project root (e.g. `LASTFM_API_KEY=your_key`) and is automatically loaded. No need to export in shell.
+- Added `python-dotenv` to dependencies.
+
+### Changed
+- **Improved classification documentation**: README now explains the 10-candidate fuzzy artist search and genre priority tie-breaking (soundtrack > classical > swing > rock-n-roll > rock > metal > funk_disco > electronic > hiphop > jazz_soul_rnb > comedy_fun).
+- **Last.fm fallback** now works out-of-the-box with `.env` file — tested with "Paul Howard's Quality Serenaders" correctly classified as swing via Last.fm.
+
 ## [2.0.2] - 2026-11-27
 ### Changed
 - **Inverted flags for `classify-organize`**: By default, all steps run (tag genres, tag metadata, organize/move). Added `--skip-genres`, `--skip-metadata`, `--skip-move` to disable specific steps. Replaces previous `--tag-genres`/`--tag-metadata` opt-in flags.
