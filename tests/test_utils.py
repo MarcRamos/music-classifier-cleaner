@@ -6,7 +6,6 @@ import pytest
 
 from music_classifier.utils import (
     JUNK,
-    GENRE_MAP,
     LANGUAGE_MAP,
     FILTERED_TAGS,
     _is_windows_drive_path,
@@ -22,6 +21,11 @@ from music_classifier.utils import (
     _file_already_tagged,
     tag_audio_file,
     artist_from_audio,
+    title_from_audio,
+    recording_album_year,
+    _existing_album_year,
+    tag_audio_metadata,
+    tag_library_metadata,
     resolve_library_path,
 )
 
@@ -141,7 +145,7 @@ class TestFilteredTags:
             ]},
         ]
         mock_get.return_value = artist_resp
-        genres, lang, matched = get_artist_genres_and_language("John Williams")
+        genres, _, _ = get_artist_genres_and_language("John Williams")
         assert "2008 universal fire victim" not in genres
         assert genres == ["soundtrack", "classical"]
 
@@ -266,7 +270,7 @@ class TestGetArtistGenresAndLanguage:
             {"tags": [{"name": "alternative rock", "count": 50}]},
         ]
         mock_get.return_value = artist_resp
-        genres, lang, matched = get_artist_genres_and_language("Radiohead")
+        genres, _, matched = get_artist_genres_and_language("Radiohead")
         assert genres == ["alternative rock"]
         assert matched == "Radiohead"
 
@@ -294,7 +298,7 @@ class TestGetArtistGenresAndLanguage:
             {"tags": [{"name": "rock", "count": 100}]},
         ]
         mock_get.return_value = artist_resp
-        genres, lang, matched = get_artist_genres_and_language("Beatles")
+        genres, _, matched = get_artist_genres_and_language("Beatles")
         assert genres == ["rock"]
         assert matched == "The Beatles"
 
@@ -307,7 +311,7 @@ class TestGetArtistGenresAndLanguage:
             {"tags": [{"name": "folk rock", "count": 80}]},
         ]
         mock_get.return_value = artist_resp
-        genres, lang, matched = get_artist_genres_and_language("Simon and Garfunkel")
+        genres, _, matched = get_artist_genres_and_language("Simon and Garfunkel")
         assert genres == ["folk rock"]
         assert matched == "Simon & Garfunkel"
 
@@ -361,7 +365,7 @@ class TestGetArtistGenresAndLanguageLastfmFallback:
             "toptags": {"tag": [{"name": "electronic", "count": 10}]}
         }
         mock_get.side_effect = [mb_resp, lf_resp]
-        genres, lang, matched = get_artist_genres_and_language("NoOne")
+        genres, _, _ = get_artist_genres_and_language("NoOne")
         assert genres == ["electronic"]
 
     @patch.dict("os.environ", {"LASTFM_API_KEY": "testkey"})
@@ -372,7 +376,7 @@ class TestGetArtistGenresAndLanguageLastfmFallback:
         lf_resp = MagicMock()
         lf_resp.json.return_value = {"toptags": {"tag": []}}
         mock_get.side_effect = [mb_resp, lf_resp]
-        genres, lang, matched = get_artist_genres_and_language("NoOne")
+        genres, _, _ = get_artist_genres_and_language("NoOne")
         assert genres == []
 
     @patch("music_classifier.utils.requests.get")
@@ -381,7 +385,7 @@ class TestGetArtistGenresAndLanguageLastfmFallback:
         mb_resp.json.return_value = {"artists": []}
         mock_get.return_value = mb_resp
         with patch.dict("os.environ", clear=True):
-            genres, lang, matched = get_artist_genres_and_language("NoOne")
+            genres, _, _ = get_artist_genres_and_language("NoOne")
             assert genres == []
 
 
@@ -718,6 +722,241 @@ class TestArtistFromAudio:
         with patch("mutagen.flac.FLAC") as mock_flac:
             mock_flac.side_effect = Exception("not a flac")
             assert artist_from_audio("/f.unknown") is None
+
+
+# ---------------------------------------------------------------------------
+# title_from_audio
+# ---------------------------------------------------------------------------
+
+
+class TestTitleFromAudio:
+    @patch("music_classifier.utils.EasyID3")
+    def test_returns_title_from_mp3(self, mock_easyid3):
+        mock_audio = MagicMock()
+        mock_audio.get.return_value = ["Creep"]
+        mock_easyid3.return_value = mock_audio
+        assert title_from_audio("/f.mp3") == "Creep"
+
+    @patch("music_classifier.utils.EasyID3")
+    def test_falls_back_to_flac(self, mock_easyid3):
+        from mutagen.id3 import ID3NoHeaderError
+        mock_easyid3.side_effect = ID3NoHeaderError
+        with patch("mutagen.flac.FLAC") as mock_flac:
+            mock_audio = MagicMock()
+            mock_audio.get.return_value = ["Creep"]
+            mock_flac.return_value = mock_audio
+            assert title_from_audio("/f.flac") == "Creep"
+
+
+# ---------------------------------------------------------------------------
+# recording_album_year
+# ---------------------------------------------------------------------------
+
+
+def _mb_recording(score=100, artist="Radiohead", releases=None,
+                  first_release=None):
+    return {
+        "score": score,
+        "first-release-date": first_release,
+        "artist-credit": [{"name": artist}],
+        "releases": releases or [],
+    }
+
+
+def _mb_release(title, date, rgid="rg-1", secondary=None):
+    return {
+        "title": title,
+        "date": date,
+        "release-group": {
+            "id": rgid,
+            "title": title,
+            "primary-type": "Album",
+            "secondary-types": secondary or [],
+        },
+    }
+
+
+class TestRecordingAlbumYear:
+    @patch("music_classifier.utils._mb_search_recordings")
+    def test_returns_album_and_earliest_year(self, mock_search):
+        mock_search.return_value = [
+            _mb_recording(releases=[
+                _mb_release("OK Computer", "2007"),
+                _mb_release("OK Computer", "1997-05-21"),
+            ]),
+        ]
+        assert recording_album_year("Radiohead", "Creep") == (
+            "OK Computer", "1997")
+
+    @patch("music_classifier.utils._mb_search_recordings")
+    def test_returns_none_when_artist_differs(self, mock_search):
+        mock_search.return_value = [
+            _mb_recording(artist="Someone Else",
+                          releases=[_mb_release("X", "2000")]),
+        ]
+        assert recording_album_year("Radiohead", "Creep") == (None, None)
+
+    @patch("music_classifier.utils._mb_search_recordings")
+    def test_returns_none_when_no_recordings(self, mock_search):
+        mock_search.return_value = []
+        assert recording_album_year("Radiohead", "Creep") == (None, None)
+
+    @patch("music_classifier.utils._mb_search_recordings")
+    def test_handles_recording_without_releases(self, mock_search):
+        mock_search.return_value = [_mb_recording()]
+        assert recording_album_year("Radiohead", "Creep") == (None, None)
+
+    @patch("music_classifier.utils._mb_search_recordings")
+    def test_ignores_live_and_compilation_albums(self, mock_search):
+        mock_search.return_value = [
+            _mb_recording(releases=[
+                _mb_release("Live Thing", "1993", secondary=["Live"]),
+                _mb_release("Hits", "1999", secondary=["Compilation"]),
+            ]),
+        ]
+        assert recording_album_year("Radiohead", "Creep") == (None, None)
+
+    @patch("music_classifier.utils._mb_search_recordings")
+    def test_prefers_most_relevant_album(self, mock_search):
+        mock_search.return_value = [
+            _mb_recording(score=100, releases=[
+                _mb_release("Right", "2001", rgid="rg-right"),
+            ]),
+            _mb_recording(score=50, releases=[
+                _mb_release("Wrong", "1999", rgid="rg-wrong"),
+            ]),
+        ]
+        assert recording_album_year("Radiohead", "Creep") == ("Right", "2001")
+
+    @patch("music_classifier.utils._mb_search_recordings")
+    def test_prefers_album_of_earliest_recording(self, mock_search):
+        mock_search.return_value = [
+            _mb_recording(first_release="2012", artist="Michael Jackson",
+                          releases=[
+                              _mb_release("Bad", "2012", rgid="rg-bad"),
+                          ]),
+            _mb_recording(first_release="1982", artist="Michael Jackson",
+                          releases=[
+                              _mb_release("Thriller", "2022",
+                                          rgid="rg-thriller"),
+                          ]),
+        ]
+        assert recording_album_year("Michael Jackson", "Billie Jean") == (
+            "Thriller", "2022")
+
+    @patch("music_classifier.utils._mb_search_recordings")
+    def test_returns_none_year_when_dates_are_missing(self, mock_search):
+        mock_search.return_value = [
+            _mb_recording(releases=[_mb_release("Pablo Honey", None)]),
+        ]
+        assert recording_album_year("Radiohead", "Creep") == (
+            "Pablo Honey", None)
+
+    @patch("music_classifier.utils._mb_search_recordings")
+    def test_returns_none_when_search_fails(self, mock_search):
+        mock_search.side_effect = RuntimeError("503")
+        assert recording_album_year("Radiohead", "Creep") == (None, None)
+
+
+# ---------------------------------------------------------------------------
+# _existing_album_year / tag_audio_metadata
+# ---------------------------------------------------------------------------
+
+
+class TestExistingAlbumYear:
+    @patch("music_classifier.utils.EasyID3")
+    def test_reads_album_and_year_from_mp3(self, mock_easyid3):
+        mock_audio = MagicMock()
+        mock_audio.get.side_effect = lambda key, default=None: {
+            "album": ["OK Computer"],
+            "date": ["1997-05-21"],
+        }.get(key, default)
+        mock_easyid3.return_value = mock_audio
+        assert _existing_album_year("/f.mp3") == ("OK Computer", "1997")
+
+    def test_returns_none_for_unsupported_format(self):
+        assert _existing_album_year("/f.ogg") == (None, None)
+
+
+class TestTagAudioMetadata:
+    @patch("music_classifier.utils._existing_album_year")
+    @patch("music_classifier.utils.EasyID3")
+    def test_writes_missing_mp3_tags(self, mock_easyid3, mock_existing):
+        mock_existing.return_value = (None, None)
+        assert tag_audio_metadata("/f.mp3", "OK Computer", "1997") is True
+        mock_easyid3.return_value.__setitem__.assert_any_call(
+            "album", "OK Computer")
+        mock_easyid3.return_value.__setitem__.assert_any_call(
+            "date", "1997")
+        mock_easyid3.return_value.save.assert_called_once()
+
+    @patch("music_classifier.utils._existing_album_year")
+    @patch("music_classifier.utils.EasyID3")
+    def test_keeps_existing_values(self, mock_easyid3, mock_existing):
+        mock_existing.return_value = ("Old", "1990")
+        assert tag_audio_metadata("/f.mp3", "New", "2000") is False
+        mock_easyid3.assert_not_called()
+
+    @patch("music_classifier.utils._existing_album_year")
+    def test_writes_flac_tags(self, mock_existing):
+        mock_existing.return_value = (None, None)
+        with patch("mutagen.flac.FLAC") as mock_flac:
+            assert tag_audio_metadata("/f.flac", "Album", "2001") is True
+            mock_flac.return_value.__setitem__.assert_any_call(
+                "ALBUM", "Album")
+            mock_flac.return_value.__setitem__.assert_any_call(
+                "DATE", "2001")
+
+
+# ---------------------------------------------------------------------------
+# tag_library_metadata
+# ---------------------------------------------------------------------------
+
+
+class TestTagLibraryMetadata:
+    @patch("music_classifier.utils.tag_audio_metadata")
+    @patch("music_classifier.utils.recording_album_year")
+    @patch("music_classifier.utils._existing_album_year")
+    @patch("music_classifier.utils.title_from_audio")
+    @patch("music_classifier.utils.artist_from_audio")
+    def test_fills_missing_tags(self, mock_artist, mock_title, mock_existing,
+                                mock_lookup, mock_tag, tmp_path):
+        (tmp_path / "a.mp3").write_bytes(b"")
+        mock_artist.return_value = "Radiohead"
+        mock_title.return_value = "Creep"
+        mock_existing.return_value = (None, None)
+        mock_lookup.return_value = ("Pablo Honey", "1993")
+        tag_library_metadata(str(tmp_path))
+        mock_tag.assert_called_once()
+        assert mock_tag.call_args[0][1:] == ("Pablo Honey", "1993")
+
+    @patch("music_classifier.utils.tag_audio_metadata")
+    @patch("music_classifier.utils.recording_album_year")
+    @patch("music_classifier.utils._existing_album_year")
+    def test_skips_files_with_album_and_year(
+            self, mock_existing, mock_lookup, mock_tag, tmp_path):
+        (tmp_path / "a.mp3").write_bytes(b"")
+        mock_existing.return_value = ("Pablo Honey", "1993")
+        tag_library_metadata(str(tmp_path))
+        mock_lookup.assert_not_called()
+        mock_tag.assert_not_called()
+
+    @patch("music_classifier.utils.tag_audio_metadata")
+    @patch("music_classifier.utils.recording_album_year")
+    @patch("music_classifier.utils._existing_album_year")
+    @patch("music_classifier.utils.title_from_audio")
+    @patch("music_classifier.utils.artist_from_audio")
+    def test_dry_run_does_not_write(self, mock_artist, mock_title,
+                                    mock_existing, mock_lookup, mock_tag,
+                                    tmp_path, capsys):
+        (tmp_path / "a.mp3").write_bytes(b"")
+        mock_artist.return_value = "Radiohead"
+        mock_title.return_value = "Creep"
+        mock_existing.return_value = (None, None)
+        mock_lookup.return_value = ("Pablo Honey", "1993")
+        tag_library_metadata(str(tmp_path), dry_run=True)
+        mock_tag.assert_not_called()
+        assert "Would tag" in capsys.readouterr().out
 
 
 # ---------------------------------------------------------------------------

@@ -79,7 +79,9 @@ def resolve_library_path(path_str):
 
 
 def audio_files(directory):
-    return sorted(directory.glob("*.mp3")) + sorted(directory.glob("*.flac"))
+    """Return every MP3/FLAC under ``directory``, recursively."""
+    return (sorted(directory.rglob("*.mp3"))
+            + sorted(directory.rglob("*.flac")))
 
 
 def normalize_artist(name):
@@ -128,6 +130,80 @@ def _mb_artist_tags(mbid):
     resp.raise_for_status()
     data = resp.json()
     return data.get("tags", [])
+
+
+def _mb_search_recordings(artist_name, title):
+    """Search official studio-album recordings for ``artist - title``."""
+    time.sleep(1)
+    url = "https://musicbrainz.org/ws/2/recording/"
+    safe_title = title.replace('"', "")
+    safe_artist = artist_name.replace('"', "")
+    params = {
+        "query": (f'recording:"{safe_title}" '
+                  f'AND artist:"{safe_artist}" '
+                  f'AND status:official AND primarytype:album'),
+        "fmt": "json",
+        "limit": 10,
+    }
+    resp = requests.get(url, params=params, headers=MB_HEADERS)
+    resp.raise_for_status()
+    return resp.json().get("recordings", [])
+
+
+def recording_album_year(artist_name, title):
+    """Return ``(album, year)`` for a recording, or ``(None, None)``.
+
+    Search hits are only trusted when their artist credit matches the file's
+    artist tag, so covers and same-name songs are not mislabelled. Studio
+    album release groups (no live/compilation secondary type) are ranked by
+    the first release date of the recording they belong to, with search
+    relevance as the tie-breaker. The earliest release date found for the
+    winner becomes the year.
+    """
+    try:
+        recordings = _mb_search_recordings(artist_name, title)
+    except Exception:
+        return None, None
+
+    candidates = {}
+    for recording in recordings:
+        if not any(
+            _normalize_for_comparison(c.get("name", ""))
+            == _normalize_for_comparison(artist_name)
+            for c in recording.get("artist-credit", [])
+        ):
+            continue
+        first = recording.get("first-release-date") or "9999"
+        score = recording.get("score", 0)
+        for release in recording.get("releases", []):
+            group = release.get("release-group", {})
+            if group.get("primary-type") != "Album":
+                continue
+            if group.get("secondary-types"):
+                continue
+            rgid = group.get("id")
+            if not rgid:
+                continue
+            cand = candidates.setdefault(rgid, {
+                "first": first,
+                "score": score,
+                "title": group.get("title") or release.get("title"),
+                "year": None,
+            })
+            cand["first"] = min(cand["first"], first)
+            cand["score"] = max(cand["score"], score)
+            date = (release.get("date") or "")[:4]
+            if date.isdigit() and (
+                    cand["year"] is None or date < cand["year"]):
+                cand["year"] = date
+
+    if not candidates:
+        return None, None
+
+    best = min(candidates.values(),
+               key=lambda c: (c["first"], -c["score"],
+                              c["year"] or "9999"))
+    return best["title"], best["year"]
 
 
 def _lastfm_get_top_tags(artist_name):
@@ -188,10 +264,10 @@ def recommend_top_tracks(artist_name):
 
     tracks = _deezer_top_tracks(artist["id"])
     if not tracks:
-        print(f"  No top tracks found.")
+        print("  No top tracks found.")
         return
 
-    print(f"  Top tracks:")
+    print("  Top tracks:")
     for i, track in enumerate(tracks, 1):
         title = track.get("title", "?")
         duration = track.get("duration", 0)
@@ -465,25 +541,93 @@ def tag_audio_file(file_path, genres, language=None):
         print(f"  Unsupported format: {file_path} ({ext})")
 
 
-def artist_from_audio(file_path):
+def _text_tag_from_audio(file_path, mp3_key, flac_key):
+    """Read a single text tag from an MP3 (EasyID3) or FLAC file."""
     try:
         audio = EasyID3(file_path)
-        return audio.get("artist", [None])[0]
+        return audio.get(mp3_key, [None])[0]
     except (ID3NoHeaderError, MutagenError):
         pass
     try:
         from mutagen.flac import FLAC
-        audio = FLAC(file_path)
-        artists = audio.get("ARTIST", [])
-        return artists[0] if artists else None
+        values = FLAC(file_path).get(flac_key, [])
+        return values[0] if values else None
     except Exception:
         return None
+
+
+def artist_from_audio(file_path):
+    return _text_tag_from_audio(file_path, "artist", "ARTIST")
+
+
+def title_from_audio(file_path):
+    return _text_tag_from_audio(file_path, "title", "TITLE")
+
+
+def _existing_album_year(file_path):
+    """Return the ``(album, year)`` already stored in the file's tags."""
+    file_path = Path(file_path)
+    ext = file_path.suffix.lower()
+    album = date = None
+
+    if ext == ".mp3":
+        try:
+            audio = EasyID3(file_path)
+            album = audio.get("album", [None])[0]
+            date = audio.get("date", [None])[0]
+        except (ID3NoHeaderError, MutagenError):
+            return None, None
+    elif ext == ".flac":
+        try:
+            from mutagen.flac import FLAC
+            audio = FLAC(file_path)
+            album = (audio.get("ALBUM") or [None])[0]
+            date = (audio.get("DATE") or [None])[0]
+        except Exception:
+            return None, None
+
+    if date:
+        year = str(date)[:4]
+    return album, year
+
+
+def tag_audio_metadata(file_path, album=None, year=None):
+    """Write missing album/year tags. Returns True if anything was written."""
+    file_path = Path(file_path)
+    existing_album, existing_year = _existing_album_year(file_path)
+    album = None if existing_album else album
+    year = None if existing_year else year
+    if not album and not year:
+        return False
+
+    ext = file_path.suffix.lower()
+    if ext == ".mp3":
+        try:
+            audio = EasyID3(file_path)
+        except ID3NoHeaderError:
+            audio = EasyID3()
+        if album:
+            audio["album"] = album
+        if year:
+            audio["date"] = year
+        audio.save(file_path)
+    elif ext == ".flac":
+        from mutagen.flac import FLAC
+        audio = FLAC(file_path)
+        if album:
+            audio["ALBUM"] = album
+        if year:
+            audio["DATE"] = year
+        audio.save()
+    else:
+        return False
+    return True
 
 
 def tag_library_genres(library_path, dry_run=False):
     library = resolve_library_path(library_path)
 
-    files = sorted(library.rglob("*.mp3")) + sorted(library.rglob("*.flac"))
+    files = audio_files(library)
     if not files:
         print("No audio files found.")
         return
@@ -530,6 +674,56 @@ def tag_library_genres(library_path, dry_run=False):
             print(f"    Artist: {artist_name}")
             print(f"    Genres: {', '.join(top_genres)}")
             print(f"    Language: {language or 'unknown'}")
+        except Exception as e:
+            print(f"  Error tagging {rel}: {e}")
+
+
+def tag_library_metadata(library_path, dry_run=False):
+    """Fill missing album/year tags from MusicBrainz recordings."""
+    library = resolve_library_path(library_path)
+
+    files = audio_files(library)
+    if not files:
+        print("No audio files found.")
+        return
+
+    print(f"Found {len(files)} audio files")
+    cache = {}
+
+    for f in files:
+        rel = f.relative_to(library)
+
+        existing_album, existing_year = _existing_album_year(f)
+        if existing_album and existing_year:
+            continue
+
+        artist_name = artist_from_audio(f)
+        title = title_from_audio(f)
+        if not artist_name or not title:
+            print(f"  Skipping {rel}: no artist/title tag")
+            continue
+
+        key = (artist_name, title)
+        if key not in cache:
+            print(f"\n  Looking up: {artist_name} - {title}")
+            cache[key] = recording_album_year(artist_name, title)
+
+        album, year = cache[key]
+        if not album and not year:
+            print(f"  No MusicBrainz match: {rel}")
+            continue
+
+        if dry_run:
+            print(f"  Would tag: {rel}")
+            print(f"    Album: {album or 'unknown'}")
+            print(f"    Year: {year or 'unknown'}")
+            continue
+
+        try:
+            if tag_audio_metadata(f, album, year):
+                print(f"  Tagged: {rel}")
+                print(f"    Album: {album or 'unknown'}")
+                print(f"    Year: {year or 'unknown'}")
         except Exception as e:
             print(f"  Error tagging {rel}: {e}")
 

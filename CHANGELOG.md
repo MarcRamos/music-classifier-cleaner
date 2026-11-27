@@ -1,5 +1,42 @@
 # Changelog
 
+## [2.0.0] - 2026-11-15
+### Added
+- `tag-library-metadata` command: fills missing album and year tags from
+  MusicBrainz, ranking official studio-album release groups, verifying the
+  artist credit before writing and leaving existing tags untouched (`-n`
+  for dry-run). Matching is best effort. Tests added
+### Changed
+- Package build and environment management moved from Poetry to uv:
+  `pyproject.toml` now uses PEP 621 `[project]` metadata and the
+  `uv_build` backend, `poetry.lock` was replaced by `uv.lock`, and the
+  dev dependencies live in a PEP 735 `[dependency-groups]` table
+- **Python 3.14 or newer is now required** (`requires-python = ">=3.14"`)
+- Dropped the standalone `pygame` dependency: `pygame-ce` is the only
+  one with Python 3.14+ wheels and provides the same `pygame` module
+- README and AGENTS build/publish instructions now use
+  `uv sync`, `uv run`, `uv build` and `uvx twine`
+- Library commands are now tag-driven instead of folder-driven, for
+  libraries without artist folders (e.g. flat genre folders):
+  - `classify-organize` reads the `artist` tag of every MP3/FLAC,
+    deduplicates names, updates the tag, and moves files directly into
+    their genre folder (`rock/`, `jazz_soul_rnb/`, ...). No artist
+    subfolders are created; files already in the right genre folder and
+    files inside a `swing/<bpm>/` folder are left where they are
+  - `scan-library` counts songs per artist tag across the whole library
+    instead of walking artist folders, and no longer prompts to delete
+    empty artist folders
+  - `discover-from-library` `remove` now deletes every file tagged with
+    that artist and prunes folders left empty (previously removed the
+    whole `genre/Artist` folder)
+- `audio_files()` in `utils.py` now recurses, and the duplicated
+  recursive MP3/FLAC scan was replaced with it
+- Removed `_artist_folder_key`, `update_artist_tag_inner` and
+  `merge_into`, no longer needed without folder renaming/merging
+- Removed unused imports and locals across the package and tests, plus
+  two f-strings with no placeholders
+- Tests rewritten around tag-driven behaviour (176 total)
+
 ## [1.0.4] - 2026-10-18
 ### Fixed
 - `classify-organize` crashed with `FileNotFoundError [WinError 2]` on

@@ -1,7 +1,7 @@
 .env
 .cache
 .coverage
-*.lock
+.venv/
 __pycache__/
 *.pyc
 *:Zone.Identifier
@@ -9,3 +9,4 @@ htmlcov/
 AGENTS.md
 dist/
 .opencode/
+.kilo/

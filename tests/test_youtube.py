@@ -1,7 +1,3 @@
-import os
-
-import pytest
-
 from music_classifier.youtube import _strip_na_prefix
 
 

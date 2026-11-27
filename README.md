@@ -13,11 +13,12 @@ See [CHANGELOG.md](https://github.com/MarcRamos/music-classifier-cleaner/blob/ma
 | `scan-library` | Scan library for artists with few songs, output a CSV for manual review |
 | `discover-from-library` | Process the review CSV — remove artist folders or explore top tracks via Deezer |
 | `tag-library-genres` | Tag all audio files with top 3 MusicBrainz genres + language tag |
+| `tag-library-metadata` | Fill missing album and year tags from MusicBrainz |
 | `archive-download` | Download from archive.org, tap BPM interactively, and organize by BPM range |
 | `music-tapper` | Tap BPM for local MP3s in a folder and organize by BPM range |
 | `download-ytmusic` | Download audio from YouTube Music playlists as MP3 |
 
-All commands are available system-wide after `pip install -e .`. Alternatively use `poetry run <command>`.
+All commands are available after `uv sync` — run them through `uv run <command>`. To install them system-wide, use `uv tool install .`.
 
 ### Paths
 
@@ -47,14 +48,15 @@ LASTFM_API_KEY=your_key_here classify-organize /path
 
 ### `classify-organize` — Classify and organise by genre
 
-Scans the library root for artist folders (any top-level directory that isn't a genre folder), plus loose MP3s without a parent artist folder. For each artist:
+Reads the artist from each audio file's `artist` tag (folder names are ignored) and groups files by artist. For each artist:
 
-1. **Deduplicates** similar folder names using fuzzy matching (e.g. `"Greenday"` → `"Green Day"`)
-2. **Renames** the folder to the canonical name, merging if the target already exists
-3. **Updates** the `artist` ID3 tag in every MP3/FLAC inside the folder to match the canonical name
-4. **Queries MusicBrainz** for the artist's genre tags
-5. **Classifies** the tags into one of the predefined genre buckets via keyword matching
-6. **Moves** the entire artist folder into the matching genre subfolder (or `other/` if nothing matched)
+1. **Deduplicates** similar names using fuzzy matching (e.g. `"Greenday"` → `"Green Day"`)
+2. **Updates** the `artist` tag to the canonical name
+3. **Queries MusicBrainz** for the artist's genre tags
+4. **Classifies** the tags into one of the predefined genre buckets via keyword matching
+5. **Moves** the files into the matching genre folder directly (or `other/` if nothing matched) — no artist subfolders are created
+
+Files already in the right genre folder are left alone, and files sitting in old artist subfolders are moved up into the genre folder. `swing` files go into `swing/` (they are categorised later by BPM), and files already inside a `swing/<bpm>/` folder are not moved.
 
 **Last.fm fallback:** If MusicBrainz has no data for an artist, the tool falls back to Last.fm tags. Set the `LASTFM_API_KEY` environment variable to enable this (see [Configuration](#configuration)).
 
@@ -62,7 +64,7 @@ Scans the library root for artist folders (any top-level directory that isn't a 
 classify-organize /path/to/music/library
 ```
 
-**`--tag-only`:** Tag genres and normalize artist names in-place without moving folders into genre directories.
+**`--tag-only`:** Tag genres and normalize artist names in-place without moving files.
 
 ```bash
 classify-organize /path/to/music/library --tag-only
@@ -72,10 +74,10 @@ classify-organize /path/to/music/library --tag-only
 
 ### `scan-library` — Scan for sparse artists
 
-Walks every genre subfolder, counts songs per artist, and writes a CSV of artists with few songs for manual review.
+Walks every audio file in the library, reads its `artist` tag, and writes a CSV of artists with few songs for manual review.
 
-- Skips empty artist folders (prompts to delete them)
-- Also checks loose MP3s in the library root (tagged as genre `"root"`)
+- Counts per artist tag, regardless of folder layout
+- `genre` is the top-level genre folder the file lives in, or `"root"` for files outside one
 - Outputs `artists_to_review.csv` in the library root with columns: `artist`, `genre`, `song_count`, `path`, `decision`
 
 ```bash
@@ -94,7 +96,7 @@ After filling in the `decision` column (`remove` or `explore`), process the CSV 
 
 Reads the CSV produced by `scan-library` and acts on each row:
 
-- **`remove`** — deletes the entire artist folder via `shutil.rmtree`
+- **`remove`** — deletes every audio file tagged with that artist and prunes folders left empty
 - **`explore`** — looks up the artist on Deezer and prints their top 5 tracks with durations
 
 ```bash
@@ -131,6 +133,35 @@ tag-library-genres /path/to/music/library
 |---|---|---|
 | MP3 | `TCON` frame — comma-separated string (e.g. `"Swing, Jazz, Big Band"`) | `TLAN` frame — ISO 639-2 code (e.g. `"eng"`) |
 | FLAC | Multiple `GENRE` Vorbis comments | `LANGUAGE` Vorbis comment |
+
+---
+
+### `tag-library-metadata` — Tag album and year from MusicBrainz
+
+Recursively walks every `.mp3` and `.flac` file and fills the album and year tags that are missing. For each file:
+
+1. **Reads the artist and title** from the file's tags
+2. **Searches MusicBrainz** for official studio-album recordings of that track (`recording:"title" AND artist:"artist" AND status:official AND primarytype:album`)
+3. **Verifies the match** — skips recordings whose artist credit does not match the file's artist tag, and ignores live/compilation albums
+4. **Ranks the albums** — the album behind the earliest matching recording wins, with search relevance as the tie-breaker
+5. **Writes** the album (release-group title) and year (earliest release date found), leaving existing values untouched
+
+Files that already have both album and year are skipped without an API call. Results are cached per `artist - title`, and MusicBrainz requests are rate-limited to one per second. Matching is best effort: covers, compilations and songs with many reissues may be skipped, and the year can be a remaster or reissue date rather than the original release.
+
+```bash
+# Preview only (no files are modified)
+tag-library-metadata /path/to/music/library -n
+
+# Tag missing album/year
+tag-library-metadata /path/to/music/library
+```
+
+**Tags written:**
+
+| Format | Album | Year |
+|---|---|---|
+| MP3 | `TALB` frame | `TDRC` frame (e.g. `"1997"`) |
+| FLAC | `ALBUM` Vorbis comment | `DATE` Vorbis comment |
 
 ---
 
@@ -191,36 +222,33 @@ download-ytmusic "https://music.youtube.com/playlist?list=PL..." --out /path/to/
 
 ## Developing
 
-**Requirements:** Python 3.10+, [Poetry](https://python-poetry.org/docs/#installation), [ffmpeg](https://ffmpeg.org/) (`sudo apt install ffmpeg`), [unzip](https://infozip.sourceforge.net/) (`sudo apt install unzip`), [deno](https://deno.land/) (`curl -fsSL https://deno.land/install.sh | sh` — restart your shell after install), and system libraries for `pygame` (`libsdl2-dev`).
+**Requirements:** Python 3.14+, [uv](https://docs.astral.sh/uv/getting-started/installation/), [ffmpeg](https://ffmpeg.org/) (`sudo apt install ffmpeg`), [unzip](https://infozip.sourceforge.net/) (`sudo apt install unzip`), [deno](https://deno.land/) (`curl -fsSL https://deno.land/install.sh | sh` — restart your shell after install), and system libraries for `pygame-ce` (`libsdl2-dev`).
 
 ```bash
-# Clone and install
+# Clone and install (creates .venv and installs dev dependencies)
 git clone https://github.com/MarcRamos/music-classifier-cleaner.git
 cd music-classifier-cleaner
-poetry install
-
-# Install in editable mode (optional — lets you edit and run commands without reinstalling)
-pip install -e .
+uv sync
 
 # Run a command
-classify-organize /path/to/music
-music-tapper /path/to/mp3s
+uv run classify-organize /path/to/music
+uv run music-tapper /path/to/mp3s
 
 # Run tests
-pytest tests/ -v
+uv run pytest tests/ -v
 
 # Run with coverage
-pytest tests/ --cov=music_classifier --cov-report=term-missing -v
+uv run pytest tests/ --cov=music_classifier --cov-report=term-missing -v
 ```
 
-When editing, all changes to files under `music_classifier/` take effect immediately (no rebuild needed with `pip install -e .` or `poetry install`).
+When editing, all changes to files under `music_classifier/` take effect immediately (`uv sync` installs the project in editable mode).
 
 ---
 
 ## Running tests
 
 ```bash
-# Run all tests (169 tests)
+# Run all tests (195 tests)
 pytest tests/ -v
 
 # Run with coverage
@@ -235,7 +263,8 @@ open htmlcov/index.html
 
 ```
 music-classifier-cleaner/
-├── pyproject.toml              # Poetry config + console_scripts entry points
+├── pyproject.toml              # PEP 621 metadata, uv build config, entry points
+├── uv.lock                     # uv lockfile
 ├── README.md
 ├── CHANGELOG.md
 ├── music_classifier/           # Installable Python package
@@ -251,8 +280,8 @@ music-classifier-cleaner/
 │   └── youtube.py              # YouTube Music playlist downloader
 └── tests/
     ├── __init__.py
-    ├── test_cli.py              # 11 tests for cli.py (classify-organize)
-    ├── test_utils.py           # 119 tests for utils.py (incl. path resolution)
+    ├── test_cli.py              # 18 tests for cli.py (tag-driven classify/scan)
+    ├── test_utils.py           # 138 tests for utils.py (incl. metadata tagging)
     ├── test_tapper.py          # 35 tests for audio, bpm_organizer, csv_store, bpm_ui
-    └── test_youtube.py         # 4 tests for youtube.py (169 total)
+    └── test_youtube.py         # 4 tests for youtube.py (195 total)
 ```

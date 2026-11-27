@@ -1,8 +1,5 @@
 from unittest.mock import patch, MagicMock
 
-import struct
-
-import pytest
 from mutagen.mp3 import MP3
 from mutagen.id3 import ID3, TBPM
 
@@ -278,7 +275,7 @@ class TestMeasureBpmUi:
             pygame.event.Event(pygame.KEYDOWN, key=pygame.K_SPACE),
             pygame.event.Event(pygame.KEYDOWN, key=pygame.K_RETURN),
         ]
-        bpm, running = self._run_ui_with_events(mp3_path, events, [0, 0.5, 1.0, 1.5])
+        bpm, _ = self._run_ui_with_events(mp3_path, events, [0, 0.5, 1.0, 1.5])
         assert bpm is not None
         assert isinstance(bpm, int)
 
