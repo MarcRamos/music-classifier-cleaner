@@ -22,7 +22,7 @@ def _run_cli(monkeypatch, library, tags, genre="rock"):
     monkeypatch.setattr(cli, "artist_from_audio", lambda f: tags.get(f.name))
     monkeypatch.setattr(
         cli, "get_artist_genres_and_language",
-        lambda name: ([genre], "english", True),
+        lambda name, file_path=None: ([genre], "english", True),
     )
     monkeypatch.setattr(sys, "argv", ["classify-organize", str(library)])
     classify_organize_main()

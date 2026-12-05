@@ -18,6 +18,7 @@ from music_classifier.utils import (
     resolve_library_path,
     tag_library_genres,
     tag_library_metadata,
+    _read_existing_tags,
 )
 
 
@@ -177,8 +178,19 @@ def classify_organize_main():
             artist = group["name"]
             print(f"Processing {artist}")
 
-            genres, _, _ = get_artist_genres_and_language(clean)
+            first_file = group["files"][0] if group["files"] else None
+            genres, _, matched = get_artist_genres_and_language(
+                clean, file_path=first_file)
+
+            # Fall back to existing file tags when external lookups return nothing
+            if not genres and first_file:
+                existing_genres, _ = _read_existing_tags(first_file)
+                if existing_genres:
+                    genres = sorted(existing_genres)
+                    print(f"    No external genres found, using existing file tags: {genres}")
+
             category = classify(genres)
+            print(f"    Genres: {genres} -> category: {category}")
             dest_dir = library / category
             dest_dir.mkdir(parents=True, exist_ok=True)
 

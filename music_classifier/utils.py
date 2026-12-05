@@ -108,6 +108,35 @@ def normalize_artist(name):
 MB_HEADERS = {"User-Agent": "MusicClassifier/1.0 (opencode-project)"}
 
 
+def _mb_request(url, params=None, retries=3):
+    """GET a MusicBrainz endpoint, retrying on 5xx transient errors."""
+    import requests as _requests
+    for attempt in range(retries):
+        try:
+            resp = _requests.get(url, params=params, headers=MB_HEADERS)
+            try:
+                status = resp.status_code
+            except AttributeError:
+                status = 200
+            if isinstance(status, int) and status >= 500:
+                if attempt < retries - 1:
+                    wait = 2 ** (attempt + 1)
+                    print(f"    MusicBrainz {status}, retrying in {wait}s...")
+                    time.sleep(wait)
+                    continue
+                resp.raise_for_status()
+            resp.raise_for_status()
+            return resp.json()
+        except _requests.RequestException as e:
+            if attempt < retries - 1:
+                wait = 2 ** (attempt + 1)
+                print(f"    MusicBrainz request error: {e}, retrying in {wait}s...")
+                time.sleep(wait)
+                continue
+            raise
+    return None
+
+
 def _normalize_for_comparison(name):
     name = name.lower().strip()
     name = re.sub(r"[&]", " and ", name)
@@ -122,9 +151,10 @@ def _mb_search_artist(name):
     time.sleep(1)
     url = "https://musicbrainz.org/ws/2/artist/"
     params = {"query": f"artist:{name}", "fmt": "json", "limit": 10}
-    resp = requests.get(url, params=params, headers=MB_HEADERS)
-    resp.raise_for_status()
-    data = resp.json()
+    data = _mb_request(url, params=params)
+    if not data:
+        return None
+
     artists = data.get("artists", [])
     if not artists:
         return None
@@ -145,9 +175,9 @@ def _mb_artist_tags(mbid):
     time.sleep(1)
     url = f"https://musicbrainz.org/ws/2/artist/{mbid}"
     params = {"inc": "tags", "fmt": "json"}
-    resp = requests.get(url, params=params, headers=MB_HEADERS)
-    resp.raise_for_status()
-    data = resp.json()
+    data = _mb_request(url, params=params)
+    if not data:
+        return []
     return data.get("tags", [])
 
 
@@ -164,9 +194,10 @@ def _mb_search_recordings(artist_name, title):
         "fmt": "json",
         "limit": 10,
     }
-    resp = requests.get(url, params=params, headers=MB_HEADERS)
-    resp.raise_for_status()
-    return resp.json().get("recordings", [])
+    data = _mb_request(url, params=params)
+    if not data:
+        return []
+    return data.get("recordings", [])
 
 
 def recording_album_year(artist_name, title):
@@ -438,49 +469,84 @@ LANGUAGE_MAP = {
 }
 
 
-def get_artist_genres_and_language(artist_name):
+def get_artist_genres_and_language(artist_name, file_path=None):
     artist = None
     try:
         artist = _mb_search_artist(artist_name)
-    except Exception:
-        pass
+    except Exception as e:
+        print(f"    MusicBrainz search error for '{artist_name}': {e}")
 
     if not artist:
+        print(f"    MusicBrainz: no artist match for '{artist_name}'")
         lf_tags = _lastfm_get_top_tags(artist_name)
         if lf_tags:
+            print(f"    Last.fm fallback tags: {lf_tags}")
             return lf_tags, None, artist_name
+        print(f"    Last.fm: no tags for '{artist_name}'")
+        # Fall back to existing file tags
+        if file_path:
+            existing_genres, _ = _read_existing_tags(file_path)
+            if existing_genres:
+                genres = sorted(existing_genres)
+                print(f"    Using existing file tags: {genres}")
+                return genres, None, artist_name
         return [], None, None
 
     mbid = artist["id"]
     matched = artist.get("name", "?")
 
+    print(f"    MusicBrainz matched: '{matched}' (MBID: {mbid})")
+
     if _normalize_for_comparison(matched) != _normalize_for_comparison(artist_name):
+        print(f"    Name mismatch: '{matched}' != '{artist_name}', trying Last.fm")
         lf_tags = _lastfm_get_top_tags(artist_name)
         if lf_tags:
+            print(f"    Last.fm tags: {lf_tags}")
             return lf_tags, None, artist_name
+        print(f"    Last.fm: no tags for '{artist_name}'")
+        # Fall back to existing file tags
+        if file_path:
+            existing_genres, _ = _read_existing_tags(file_path)
+            if existing_genres:
+                genres = sorted(existing_genres)
+                print(f"    Using existing file tags: {genres}")
+                return genres, None, artist_name
         return [], None, matched
 
     tags = None
     try:
         tags = _mb_artist_tags(mbid)
-    except Exception:
-        pass
+    except Exception as e:
+        print(f"    MusicBrainz tag fetch error: {e}")
 
     if not tags:
+        print(f"    MusicBrainz: no tags for '{matched}'")
         lf_tags = _lastfm_get_top_tags(artist_name)
         if lf_tags:
+            print(f"    Last.fm tags: {lf_tags}")
             return lf_tags, None, matched or artist_name
+        print(f"    Last.fm: no tags for '{artist_name}'")
+        # Fall back to existing file tags
+        if file_path:
+            existing_genres, _ = _read_existing_tags(file_path)
+            if existing_genres:
+                genres = sorted(existing_genres)
+                print(f"    Using existing file tags: {genres}")
+                return genres, None, matched or artist_name
         return [], None, matched
 
     sorted_tags = sorted(tags, key=lambda t: t.get("count", 0), reverse=True)
     genres = [t["name"] for t in sorted_tags
               if t["name"].strip().lower() not in FILTERED_TAGS]
 
+    print(f"    MusicBrainz tags: {genres}")
+
     language = None
     for tag in sorted_tags:
         name = tag["name"].strip().lower()
         if name in LANGUAGE_MAP:
             language = LANGUAGE_MAP[name]
+            print(f"    Language: {language} (from tag '{tag['name']}')")
             break
 
     return genres, language, matched
@@ -673,7 +739,7 @@ def tag_library_genres(library_path, dry_run=False):
 
         if artist_name not in cache:
             print(f"\n  Looking up: {artist_name}")
-            genres, language, matched = get_artist_genres_and_language(artist_name)
+            genres, language, matched = get_artist_genres_and_language(artist_name, file_path=f)
             cache[artist_name] = (genres, language, matched)
 
         genres, language, matched = cache[artist_name]

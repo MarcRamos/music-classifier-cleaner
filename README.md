@@ -66,6 +66,8 @@ Reads the artist from each audio file's `artist` tag (folder names are ignored) 
 4. **Classifies** the tags into one of the predefined genre buckets via keyword matching — with priority tie-breaking: soundtrack > classical > swing > rock-n-roll > rock > metal > funk_disco > electronic > hiphop > jazz_soul_rnb > comedy_fun
 5. **Moves** the files into the matching genre folder directly (or `other/` if nothing matched) — no artist subfolders are created
 
+**Existing tag fallback:** If MusicBrainz and Last.fm both return no genres for an artist, the tool falls back to the file's existing genre tags (e.g. `indie rock`, `alternative rock`) to classify and move the file to the correct genre folder instead of leaving it stuck in `other/`.
+
 Files already in the right genre folder are left alone, and files sitting in old artist subfolders are moved up into the genre folder. `swing` files go into `swing/` (they are categorised later by BPM), and files already inside a `swing/<bpm>/` folder are not moved.
 
 **Last.fm fallback:** If MusicBrainz has no data for an artist (or tags are empty), the tool falls back to Last.fm tags. Set the `LASTFM_API_KEY` environment variable to enable this (see [Configuration](#configuration)). The tool auto-loads `.env` files via `python-dotenv`.
@@ -290,7 +292,7 @@ When editing, all changes to files under `music_classifier/` take effect immedia
 ## Running tests
 
 ```bash
-# Run all tests (195 tests)
+# Run all tests (200 tests)
 pytest tests/ -v
 
 # Run with coverage
@@ -323,7 +325,7 @@ music-classifier-cleaner/
 └── tests/
     ├── __init__.py
     ├── test_cli.py              # 18 tests for cli.py (tag-driven classify/scan)
-    ├── test_utils.py           # 138 tests for utils.py (incl. metadata tagging)
-    ├── test_tapper.py          # 35 tests for audio, bpm_organizer, csv_store, bpm_ui
-    └── test_youtube.py         # 4 tests for youtube.py (195 total)
+    ├── test_utils.py           # 144 tests for utils.py (incl. metadata tagging)
+    ├── test_tapper.py          # 34 tests for audio, bpm_organizer, csv_store, bpm_ui
+    └── test_youtube.py         # 4 tests for youtube.py (200 total)
 ```

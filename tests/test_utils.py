@@ -390,6 +390,94 @@ class TestGetArtistGenresAndLanguageLastfmFallback:
 
 
 # ---------------------------------------------------------------------------
+# get_artist_genres_and_language — existing file tag fallback
+# ---------------------------------------------------------------------------
+
+
+class TestGetArtistGenresAndLanguageFileFallback:
+    @patch("music_classifier.utils.requests.get")
+    @patch("music_classifier.utils._read_existing_tags")
+    def test_falls_back_to_file_tags_when_artist_not_found(
+        self, mock_read, mock_get
+    ):
+        mock_read.return_value = ({"indie rock", "alternative rock"}, None)
+        mb_resp = MagicMock()
+        mb_resp.json.return_value = {"artists": []}
+        mock_get.return_value = mb_resp
+        genres, _, matched = get_artist_genres_and_language(
+            "Obscure Band", file_path="/f.mp3"
+        )
+        assert genres == ["alternative rock", "indie rock"]
+        assert matched == "Obscure Band"
+
+    @patch("music_classifier.utils.requests.get")
+    @patch("music_classifier.utils._read_existing_tags")
+    def test_falls_back_to_file_tags_when_mb_and_lastfm_fail(
+        self, mock_read, mock_get
+    ):
+        mock_read.return_value = ({"indie rock", "alternative rock"}, None)
+        mb_resp = MagicMock()
+        mb_resp.json.return_value = {"artists": []}
+        lf_resp = MagicMock()
+        lf_resp.json.return_value = {"toptags": {"tag": []}}
+        mock_get.side_effect = [mb_resp, lf_resp]
+        genres, _, matched = get_artist_genres_and_language(
+            "Obscure Band", file_path="/f.mp3"
+        )
+        assert genres == ["alternative rock", "indie rock"]
+        assert matched == "Obscure Band"
+
+    @patch("music_classifier.utils.requests.get")
+    @patch("music_classifier.utils._read_existing_tags")
+    def test_no_fallback_when_file_tags_empty(
+        self, mock_read, mock_get
+    ):
+        mock_read.return_value = (set(), None)
+        mb_resp = MagicMock()
+        mb_resp.json.return_value = {"artists": []}
+        lf_resp = MagicMock()
+        lf_resp.json.return_value = {"toptags": {"tag": []}}
+        mock_get.side_effect = [mb_resp, lf_resp]
+        genres, _, _ = get_artist_genres_and_language(
+            "Obscure Band", file_path="/f.mp3"
+        )
+        assert genres == []
+
+    @patch("music_classifier.utils.requests.get")
+    @patch("music_classifier.utils._read_existing_tags")
+    def test_no_file_path_returns_empty_when_all_fail(
+        self, mock_read, mock_get
+    ):
+        mb_resp = MagicMock()
+        mb_resp.json.return_value = {"artists": []}
+        lf_resp = MagicMock()
+        lf_resp.json.return_value = {"toptags": {"tag": []}}
+        mock_get.side_effect = [mb_resp, lf_resp]
+        genres, _, _ = get_artist_genres_and_language("Obscure Band")
+        assert genres == []
+        mock_read.assert_not_called()
+
+    @patch("music_classifier.utils.requests.get")
+    @patch("music_classifier.utils._read_existing_tags")
+    def test_file_fallback_when_mb_name_mismatch_and_lastfm_fails(
+        self, mock_read, mock_get
+    ):
+        mock_read.return_value = ({"punk", "pop punk"}, None)
+        artist_resp = MagicMock()
+        artist_resp.json.return_value = {
+            "artists": [{"id": "abc", "name": "The Offspring"}]
+        }
+        lf_resp = MagicMock()
+        lf_resp.json.return_value = {"toptags": {"tag": []}}
+        mock_get.side_effect = [artist_resp, lf_resp]
+        genres, _, matched = get_artist_genres_and_language(
+            "Offspring", file_path="/f.mp3"
+        )
+        assert genres == ["pop punk", "punk"]
+        assert matched == "The Offspring"
+
+
+# ---------------------------------------------------------------------------
 # classify
 # ---------------------------------------------------------------------------
 

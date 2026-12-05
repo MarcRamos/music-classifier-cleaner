@@ -1,6 +1,6 @@
 [project]
 name = "music-classifier-cleaner"
-version = "2.0.0"
+version = "2.0.4"
 description = "Classify, organise, BPM-tap and download music"
 readme = "README.md"
 license = "Unlicense"

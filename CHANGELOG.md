@@ -1,5 +1,11 @@
 # Changelog
 
+## [2.0.4] - 2026-12-05
+### Added
+- **Existing file tag fallback for genre classification**: When MusicBrainz and Last.fm both return no genres for an artist, `classify-organize` now falls back to the file's existing genre tags (e.g. `indie rock`, `alternative rock`) to classify and move the file to the correct genre folder instead of leaving it in `other/`.
+- **Verbose classification logging**: `get_artist_genres_and_language` now logs each lookup step (MusicBrainz match, MB tags, Last.fm fallback, file tag fallback) so the full classification process is visible when running `classify-organize` or `tag-library-genres`.
+- **MusicBrainz 5xx retry**: Transient MusicBrainz server errors (e.g. 503 Service Unavailable) are now retried up to 3 times with exponential backoff before falling through to Last.fm and existing file tags.
+
 ## [2.0.3] - 2026-11-27
 ### Added
 - **Auto-load `.env` files** via `python-dotenv` — Last.fm API key can now be set in a `.env` file in the project root (e.g. `LASTFM_API_KEY=your_key`) and is automatically loaded. No need to export in shell.
